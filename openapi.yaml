@@ -1,0 +1,90 @@
+openapi: 3.0.3
+info:
+  title: Order Service API
+  version: 1.0.0
+  description: |
+    Owns orders + order_items. Holds replicated read-model projections
+    (restaurant_name, address_city) sourced via HTTP from the restaurant and
+    customer services at order creation time. No cross-database joins.
+servers:
+  - url: http://localhost:4003
+paths:
+  /v1/orders:
+    get:
+      summary: List orders
+      parameters:
+        - { in: query, name: page,          schema: { type: integer } }
+        - { in: query, name: pageSize,      schema: { type: integer } }
+        - { in: query, name: customerId,    schema: { type: integer } }
+        - { in: query, name: restaurantId,  schema: { type: integer } }
+        - { in: query, name: status,        schema: { type: string } }
+        - { in: query, name: paymentStatus, schema: { type: string } }
+      responses: { '200': { description: OK } }
+    post:
+      summary: Create an order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderInput' }
+      responses:
+        '201': { description: Created }
+        '409': { description: Business rule violation, $ref: '#/components/responses/Error' }
+  /v1/orders/{id}:
+    parameters:
+      - { in: path,  name: id,     required: true, schema: { type: integer } }
+      - { in: query, name: expand, schema: { type: string, example: 'customer,restaurant' } }
+    get: { summary: Get order with items (optional API composition via expand), responses: { '200': { description: OK } } }
+  /v1/orders/{id}/summary:
+    parameters: [ { in: path, name: id, required: true, schema: { type: integer } } ]
+    get: { summary: Compact order summary using projections only, responses: { '200': { description: OK } } }
+  /v1/orders/{id}/confirm:
+    parameters: [ { in: path, name: id, required: true, schema: { type: integer } } ]
+    post: { summary: Move order PLACED -> CONFIRMED, responses: { '200': { description: OK } } }
+  /v1/orders/{id}/cancel:
+    parameters: [ { in: path, name: id, required: true, schema: { type: integer } } ]
+    post: { summary: Cancel order if not DELIVERED/CANCELLED, responses: { '200': { description: OK } } }
+  /v1/orders/{id}/payment-status:
+    parameters: [ { in: path, name: id, required: true, schema: { type: integer } } ]
+    post:
+      summary: Update payment_status (called by payment-service)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payment_status]
+              properties:
+                payment_status: { type: string, enum: [PENDING, INITIATED, SUCCESS, FAILED, REFUNDED] }
+      responses: { '200': { description: OK } }
+components:
+  schemas:
+    OrderInput:
+      type: object
+      required: [customer_id, restaurant_id, address_id, items]
+      properties:
+        customer_id:    { type: integer }
+        restaurant_id:  { type: integer }
+        address_id:     { type: integer }
+        expected_total: { type: number, description: 'Optional client-side total for cross-check' }
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [item_id, quantity]
+            properties:
+              item_id:  { type: integer }
+              quantity: { type: integer, minimum: 1, maximum: 5 }
+    Error:
+      type: object
+      required: [code, message, correlationId]
+      properties:
+        code:          { type: string }
+        message:       { type: string }
+        correlationId: { type: string }
+  responses:
+    Error:
+      description: Standard error
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
